@@ -343,6 +343,41 @@
         const timeStr = new Date().toTimeString().split(' ')[0];
         logContent.innerHTML = `[${timeStr}] ${msg}<br>` + logContent.innerHTML;
     }
+    // 播放簡單的提示音效
+    function playBeepSound() {
+    try {
+        const audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+        const oscillator = audioCtx.createOscillator();
+        const gainNode = audioCtx.createGain();
+
+        oscillator.type = 'sine';
+        oscillator.frequency.setValueAtTime(800, audioCtx.currentTime); // 頻率 (Hz)
+        gainNode.gain.setValueAtTime(0.1, audioCtx.currentTime);
+
+        oscillator.connect(gainNode);
+        gainNode.connect(audioCtx.destination);
+
+        oscillator.start();
+        oscillator.stop(audioCtx.currentTime + 0.2); // 持續 0.2 秒
+    } catch (e) {
+        console.log("音效播放失敗", e);
+    }
+   // 檢查並處理逾時未動作自動重置
+   function checkAutoReset(bossId, bossData) {
+    // 假設 bossData 包含狀態與時間戳記
+    // 若狀態為「時間到！」且記錄了進入該狀態的時間
+    if (bossData.status === "時間到" && bossData.timeReached) {
+        const now = Date.now();
+        const oneMinute = 60 * 1000;
+        
+        if (now - bossData.timeReached >= oneMinute) {
+            // 執行取消或重置邏輯 (對應畫面中的取消按鈕)
+            cancelBossTimer(bossId); 
+            console.log(`[自動重置] ${bossData.name} 超過 1 分鐘未動作，已自動重新計時。`);
+        }
+    }
+}
+}
 </script>
 
 </body>
