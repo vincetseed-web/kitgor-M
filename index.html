@@ -1,0 +1,349 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <title>天堂M野王計時 - Firebase 雲端共享版</title>
+    <!-- 引入 Firebase SDK (Compat 版本，最適合單一 HTML 檔案快速建置) -->
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-app-compat.js"></script>
+    <script src="https://www.gstatic.com/firebasejs/9.23.0/firebase-database-compat.js"></script>
+    
+    <style>
+        body {
+            background-color: #121824;
+            color: #e2e8f0;
+            font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+            margin: 0;
+            padding: 20px;
+        }
+        .container { max-width: 950px; margin: 0 auto; }
+        .header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            background: #1e293b;
+            padding: 15px 20px;
+            border-radius: 8px;
+            margin-bottom: 15px;
+        }
+        .btn {
+            background: #3b82f6;
+            color: white;
+            border: none;
+            padding: 8px 14px;
+            border-radius: 6px;
+            cursor: pointer;
+            font-weight: bold;
+        }
+        .btn:hover { background: #2563eb; }
+        .btn-danger { background: #ef4444; }
+        .btn-danger:hover { background: #dc2626; }
+        .btn-success { background: #10b981; }
+        .btn-success:hover { background: #059669; }
+        
+        .toolbar {
+            background: #1e293b;
+            padding: 15px;
+            border-radius: 8px;
+            margin-bottom: 15px;
+            display: flex;
+            gap: 10px;
+            flex-wrap: wrap;
+            align-items: center;
+        }
+        .boss-card {
+            background: #1e293b;
+            padding: 12px 20px;
+            border-radius: 8px;
+            margin-bottom: 10px;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .boss-info h3 { margin: 0 0 3px 0; color: #f8fafc; font-size: 1.1rem; }
+        .boss-info span { font-size: 0.85rem; color: #94a3b8; }
+        .boss-actions { display: flex; gap: 8px; align-items: center; }
+        .time-text { font-size: 0.9rem; color: #cbd5e1; }
+        .status-tag { padding: 4px 8px; border-radius: 4px; font-size: 0.85rem; min-width: 85px; text-align: center; }
+        .status-ready { background: #065f46; color: #34d399; }
+        .status-countdown { background: #1e3a8a; color: #60a5fa; }
+        
+        .log-box {
+            background: #0f172a;
+            border: 1px solid #334155;
+            padding: 10px 15px;
+            border-radius: 8px;
+            font-size: 0.85rem;
+            color: #94a3b8;
+            max-height: 100px;
+            overflow-y: auto;
+            margin-top: 20px;
+        }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <div class="header">
+        <h2>⚔️ 天堂M野王計時 <span style="font-size:0.75rem; background:#f59e0b; color:#000; padding:2px 6px; border-radius:4px; font-weight:bold;">Firebase 雲端版</span></h2>
+        <div>
+            <span id="clock" style="margin-right: 15px; font-weight: bold;">--:--:--</span>
+            <button class="btn btn-success" onclick="openAddModal()">➕ 新增自定義王</button>
+            <button class="btn btn-danger" onclick="clearAllTimes()">🗑️ 清除所有時間</button>
+        </div>
+    </div>
+
+    <!-- 指令與搜尋工具列 -->
+    <div class="toolbar">
+        <input type="text" id="commandInput" placeholder="指令 (例: 1430 死騎 / k 6...)" style="flex: 2; padding: 8px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: white;" onkeydown="if(event.key==='Enter') executeCommand()">
+        <button class="btn" onclick="executeCommand()">執行指令</button>
+        <input type="text" id="searchInput" placeholder="🔍 搜尋名稱或代號..." style="flex: 2; padding: 8px; border-radius: 6px; border: 1px solid #475569; background: #0f172a; color: white;" oninput="renderBosses()">
+        <label style="font-size: 0.9rem; cursor: pointer;"><input type="checkbox" id="hideUnset" onchange="renderBosses()"> 👁️ 隱藏未設定</label>
+    </div>
+
+    <!-- 野王列表容器 -->
+    <div id="bossList"></div>
+
+    <!-- 操作紀錄 -->
+    <div class="log-box" id="logBox">
+        <b>📋 操作紀錄</b><br>
+        <span id="logContent">[系統] 正在連線至 Firebase 雲端資料庫...</span>
+    </div>
+</div>
+
+<script>
+    // ==========================================
+    // ⚙️ 請在此填入您的 Firebase 專案設定值
+    // ==========================================
+    const firebaseConfig = {
+        apiKey: "AIzaSyAlLeTJHUPHE9cln8x-3p8oWdPab_IqExQ",
+        authDomain: "time-f5fb1.firebaseapp.com",
+        databaseURL: "https://time-f5fb1-default-rtdb.asia-southeast1.firebasedatabase.app",
+        projectId: "time-f5fb1",
+        storageBucket: "time-f5fb1.firebasestorage.app",
+        messagingSenderId: "277163436379",
+        appId: "1:277163436379:web:6bfc67260c29bb503ad27e",
+        measurementId: "G-1LB04P4ZWV"
+    };
+
+    // 初始化 Firebase
+    firebase.initializeApp(firebaseConfig);
+    const db = firebase.database();
+    const bossesRef = db.ref('bosses');
+
+    // 預設預設王清單（當雲端無資料時自動載入）
+    const defaultBosses = [
+        { id: 1, name: '小綠', code: ['綠王', '綠', '6'], periodHours: 2, periodMinutes: 0, lastKill: null },
+        { id: 2, name: '死亡騎士', code: ['死騎', 'DK', '05'], periodHours: 4, periodMinutes: 0, lastKill: null },
+        { id: 3, name: '巴風特', code: ['巴風', '小巴', 'BAPH'], periodHours: 6, periodMinutes: 0, lastKill: null },
+        { id: 4, name: '賽尼斯的分身', code: ['304'], periodHours: 3, periodMinutes: 0, lastKill: null },
+        { id: 5, name: '小紅', code: ['R', '紅', '小紅'], periodHours: 2, periodMinutes: 0, lastKill: null }
+    ];
+
+    let bossesData = [];
+
+    // 即時時鐘與倒數更新
+    setInterval(() => {
+        const now = new Date();
+        document.getElementById('clock').innerText = now.toTimeString().split(' ')[0];
+        updateCountdowns();
+    }, 1000);
+
+    // 監聽 Firebase 雲端資料即時同步
+    bossesRef.on('value', (snapshot) => {
+        const data = snapshot.val();
+        if (data) {
+            bossesData = Array.isArray(data) ? data : Object.values(data);
+            addLog('雲端資料同步成功。');
+        } else {
+            // 如果雲端完全沒資料，初始化預設王
+            bossesRef.set(defaultBosses);
+            bossesData = defaultBosses;
+            addLog('初始化預設野王資料至雲端。');
+        }
+        renderBosses();
+    }, (error) => {
+        addLog('連線雲端資料庫失敗: ' + error.message);
+    });
+
+    // 渲染野王列表
+    function renderBosses() {
+        const listDiv = document.getElementById('bossList');
+        const searchText = document.getElementById('searchInput').value.trim().toLowerCase();
+        const hideUnset = document.getElementById('hideUnset').checked;
+        listDiv.innerHTML = '';
+
+        bossesData.forEach(boss => {
+            const matchSearch = boss.name.toLowerCase().includes(searchText) || 
+                                boss.code.some(c => c.toLowerCase().includes(searchText));
+            
+            if (!matchSearch) return;
+            if (hideUnset && !boss.lastKill) return;
+
+            let startStr = '--:--:--';
+            let expectStr = '--:--:--';
+            let countdownStr = '尚未紀錄';
+            let statusClass = 'status-ready';
+
+            if (boss.lastKill) {
+                const killTime = new Date(boss.lastKill);
+                startStr = killTime.toTimeString().split(' ')[0];
+                const expectTime = new Date(killTime.getTime() + (boss.periodHours * 3600 + boss.periodMinutes * 60) * 1000);
+                expectStr = expectTime.toTimeString().split(' ')[0];
+            }
+
+            const card = document.createElement('div');
+            card.className = 'boss-card';
+            card.innerHTML = `
+                <div class="boss-info">
+                    <h3>${boss.name}</h3>
+                    <span>[${boss.code.join(', ')}] · 週期: ${boss.periodHours}h ${boss.periodMinutes}m</span>
+                </div>
+                <div class="boss-actions">
+                    <div class="time-text">起點: <b>${startStr}</b> | 預計: <b>${expectStr}</b></div>
+                    <div id="cd-${boss.id}" class="status-tag ${statusClass}">${countdownStr}</div>
+                    <button class="btn" onclick="recordKill(${boss.id})">記</button>
+                    <button class="btn" style="background:#475569;" onclick="editBoss(${boss.id})">⚙️</button>
+                    <button class="btn btn-danger" onclick="resetBoss(${boss.id})">取消</button>
+                </div>
+            `;
+            listDiv.appendChild(card);
+        });
+        updateCountdowns();
+    }
+
+    // 記錄當下時間（寫入 Firebase 雲端）
+    function recordKill(id) {
+        const boss = bossesData.find(b => b.id === id);
+        if (!boss) return;
+        const nowIso = new Date().toISOString();
+        boss.lastKill = nowIso;
+        
+        bossesRef.set(bossesData).then(() => {
+            addLog(`已透過雲端更新：${boss.name} 死亡時間。`);
+        });
+    }
+
+    // 取消特定王時間
+    function resetBoss(id) {
+        const boss = bossesData.find(b => b.id === id);
+        if (!boss) return;
+        boss.lastKill = null;
+        
+        bossesRef.set(bossesData).then(() => {
+            addLog(`已取消 ${boss.name} 的紀錄。`);
+        });
+    }
+
+    // 清除全部時間
+    function clearAllTimes() {
+        if(confirm('確定要清除雲端上所有王的紀錄嗎？')) {
+            bossesData.forEach(b => b.lastKill = null);
+            bossesRef.set(bossesData).then(() => {
+                addLog('已清除雲端所有紀錄。');
+            });
+        }
+    }
+
+    // 新增自定義王
+    function openAddModal() {
+        const name = prompt('請輸入野王名稱:');
+        if (!name) return;
+        const codesInput = prompt('請輸入代號 (多個請用逗號隔開，例: 綠王, 6):', '');
+        const code = codesInput ? codesInput.split(',').map(s => s.trim()) : [];
+        const hours = parseInt(prompt('請輸入週期 (小時):', '2')) || 0;
+        const minutes = parseInt(prompt('請輸入週期 (分鐘):', '0')) || 0;
+
+        const newId = bossesData.length > 0 ? Math.max(...bossesData.map(b => b.id)) + 1 : 1;
+        const newBoss = { id: newId, name, code, periodHours: hours, periodMinutes: minutes, lastKill: null };
+        
+        bossesData.push(newBoss);
+        bossesRef.set(bossesData).then(() => {
+            addLog(`成功新增雲端野王：${name}`);
+        });
+    }
+
+    // 編輯王
+    function editBoss(id) {
+        const boss = bossesData.find(b => b.id === id);
+        if (!boss) return;
+        const name = prompt('修改野王名稱:', boss.name);
+        if (!name) return;
+        const codesInput = prompt('修改代號 (用逗號隔開):', boss.code.join(', '));
+        boss.code = codesInput ? codesInput.split(',').map(s => s.trim()) : [];
+        boss.periodHours = parseInt(prompt('修改週期 (小時):', boss.periodHours)) || 0;
+        boss.periodMinutes = parseInt(prompt('修改週期 (分鐘):', boss.periodMinutes)) || 0;
+
+        bossesRef.set(bossesData).then(() => {
+            addLog(`已更新野王設定：${boss.name}`);
+        });
+    }
+
+    // 指令解析
+    function executeCommand() {
+        const input = document.getElementById('commandInput').value.trim();
+        const parts = input.split(' ');
+        if (parts.length >= 2) {
+            const timeStr = parts[0];
+            const keyword = parts.slice(1).join(' ');
+
+            const targetBoss = bossesData.find(b => b.name === keyword || b.code.includes(keyword));
+            if (targetBoss) {
+                const hours = parseInt(timeStr.slice(0, 2));
+                const minutes = parseInt(timeStr.slice(2, 4));
+                
+                const killDate = new Date();
+                killDate.setHours(hours, minutes, 0, 0);
+
+                targetBoss.lastKill = killDate.toISOString();
+                bossesRef.set(bossesData).then(() => {
+                    addLog(`指令補時成功：${targetBoss.name} 於 ${timeStr}`);
+                    document.getElementById('commandInput').value = '';
+                });
+            } else {
+                alert('找不到指定的野王！');
+            }
+        } else {
+            alert('指令格式錯誤，請輸入如: 1430 死騎');
+        }
+    }
+
+    // 更新即時倒數
+    function updateCountdowns() {
+        const now = new Date();
+        bossesData.forEach(boss => {
+            const cdTag = document.getElementById(`cd-${boss.id}`);
+            if (!cdTag) return;
+
+            if (!boss.lastKill) {
+                cdTag.innerText = '尚未紀錄';
+                cdTag.className = 'status-tag status-ready';
+                return;
+            }
+
+            const killTime = new Date(boss.lastKill);
+            const expectTime = new Date(killTime.getTime() + (boss.periodHours * 3600 + boss.periodMinutes * 60) * 1000);
+            const diff = expectTime - now;
+
+            if (diff <= 0) {
+                cdTag.innerText = '時間到！';
+                cdTag.className = 'status-tag status-ready';
+            } else {
+                const h = Math.floor(diff / 3600000);
+                const m = Math.floor((diff % 3600000) / 60000);
+                const s = Math.floor((diff % 60000) / 1000);
+                cdTag.innerText = `倒數 ${h}h ${m}m ${s}s`;
+                cdTag.className = 'status-tag status-countdown';
+            }
+        });
+    }
+
+    // 操作紀錄日誌
+    function addLog(msg) {
+        const logContent = document.getElementById('logContent');
+        const timeStr = new Date().toTimeString().split(' ')[0];
+        logContent.innerHTML = `[${timeStr}] ${msg}<br>` + logContent.innerHTML;
+    }
+</script>
+
+</body>
+</html>
